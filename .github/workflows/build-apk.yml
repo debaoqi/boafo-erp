@@ -1,0 +1,113 @@
+name: Build Android APK
+# 安卓 App 是“外壳”：打开后加载 https://debaoqi.github.io/boafo-erp/ ，改网页 = App 立即更新（与华宝进销存相同）。
+# 只有改了名称、图标、权限、原生插件时才需要重新打包。每次打包自动发布 Release，并镜像到网站 www/app/ 便于快速下载。
+on:
+  push:
+    paths:
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'native/**'
+      - 'make_icons.py'
+      - 'logo-1024.png'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: apk
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep the mirrored APK out of the app bundle
+        run: rm -rf www/app
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm install
+      - run: pip install pillow
+      - run: python3 make_icons.py www
+      - run: npx cap add android
+      - run: python3 make_icons.py android
+      - name: Permissions (camera, notifications, install updates, location for check-in, microphone for voice messages)
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n</manifest>#' $M
+          sed -i 's#</manifest>#    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent><intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent></queries>\n</manifest>#' $M
+          grep -n "permission" $M
+      - name: In-app updater + native features (permissions, GPS, printing, printer discovery)
+        run: |
+          D=android/app/src/main/java/com/boafo/erp
+          cp native/AppUpdaterPlugin.java $D/AppUpdaterPlugin.java
+          cp native/JxcNativePlugin.java $D/JxcNativePlugin.java
+          printf 'package com.boafo.erp;\n\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\n\npublic class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(Bundle savedInstanceState) {\n        registerPlugin(AppUpdaterPlugin.class);\n        registerPlugin(JxcNativePlugin.class);\n        super.onCreate(savedInstanceState);\n    }\n}\n' > $D/MainActivity.java
+          mkdir -p android/app/src/main/res/xml
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-path name="my_images" path="." />\n    <cache-path name="my_cache_images" path="." />\n</paths>\n' > android/app/src/main/res/xml/file_paths.xml
+          grep -n "fileprovider" android/app/src/main/AndroidManifest.xml
+      - name: Set app version
+        run: |
+          VER=$(node -p "require('./www/version.json').version")
+          echo "VER=$VER" >> $GITHUB_ENV
+          NATIVE_BUILD=$(node -p "Math.max(Number(process.env.GITHUB_RUN_NUMBER),require('./www/version.json').minNative)")
+          echo "NATIVE_BUILD=$NATIVE_BUILD" >> $GITHUB_ENV
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"$VER\"/" android/app/build.gradle
+          grep -E "versionCode|versionName" android/app/build.gradle
+      - name: Fixed signing key (so new versions install over old ones)
+        run: |
+          base64 -d android-test-signing.b64 > android/app/jxc-test.keystore
+          python3 - <<'PY'
+          p='android/app/build.gradle'; s=open(p).read()
+          cfg='''android {
+              signingConfigs {
+                  debug {
+                      storeFile file("jxc-test.keystore")
+                      storePassword "android"
+                      keyAlias "androiddebugkey"
+                      keyPassword "android"
+                  }
+              }'''
+          s=s.replace('android {',cfg,1); open(p,'w').write(s)
+          PY
+      - run: npx cap sync android
+      - name: Prepare native push and check-in features
+        env:
+          JXC_NATIVE_BUILD: ${{ github.run_number }}
+          FIREBASE_ANDROID_CONFIG: ${{ secrets.FIREBASE_ANDROID_CONFIG }}
+        run: |
+          # Firebase 配置里必须包含 com.boafo.erp 这个安卓应用，手机后台推送才可用；没有时仍然打包（网页推送与 App 内提醒照常），并给出提示
+          if printf '%s' "$FIREBASE_ANDROID_CONFIG" | grep -q '"com.boafo.erp"'; then
+            printf '%s' "$FIREBASE_ANDROID_CONFIG" > android/app/google-services.json
+          else
+            echo "::warning::FIREBASE_ANDROID_CONFIG 中没有 com.boafo.erp：本次 APK 没有手机后台推送。请在 Firebase 添加安卓应用 com.boafo.erp，下载 google-services.json 后更新这个 Secret 再重新打包。"
+          fi
+          python3 prepare_android.py
+      - run: cd android && chmod +x gradlew && ./gradlew :app:assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk Boafo.apk
+      - name: Check signature
+        run: $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs Boafo.apk | head -3
+      - uses: actions/upload-artifact@v4
+        with: { name: Boafo-apk, path: Boafo.apk }
+      - name: Publish release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "build-${{ github.run_number }}" Boafo.apk --title "Boafo ERP v${VER} (build ${{ github.run_number }})" --notes "在手机上打开本页，点 Boafo.apk 下载安装。Open this page on your phone and tap Boafo.apk to install." --latest
+      - name: Mirror APK to Cloudflare (fast download, no GitHub)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for i in 1 2 3; do
+            rm -rf mirror && git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" mirror && cd mirror
+            git config user.name "boafo-bot"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            mkdir -p www/app && cp ../Boafo.apk www/app/Boafo.apk
+            SZ=$(stat -c%s www/app/Boafo.apk); SHA=$(sha256sum www/app/Boafo.apk | cut -d' ' -f1)
+            printf '{"build":%s,"version":"%s","size":%s,"sha256":"%s"}\n' "${NATIVE_BUILD}" "$VER" "$SZ" "$SHA" > www/app/apk.json
+            git add www/app && git commit -q -m "APK build ${{ github.run_number }} mirror" && git push -q origin HEAD:main && break
+            cd .. ; sleep 5
+          done
+          sleep 5; curl -s "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/www/app/Boafo.apk" | head -c 300 || true
+      - name: Republish the website so the APK download link works
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run pages.yml --ref main -R ${{ github.repository }}

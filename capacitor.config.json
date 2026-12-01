@@ -1,0 +1,3 @@
+{"appId":"com.boafo.erp","appName":"Boafo ERP","webDir":"www",
+ "server":{"url":"https://debaoqi.github.io/boafo-erp/","errorPath":"offline.html","androidScheme":"https"},
+ "android":{"backgroundColor":"#F7F5F0"}}

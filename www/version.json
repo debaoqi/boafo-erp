@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "build": 1,
+  "date": "2026-12-01",
+  "force": false,
+  "minNative": 1,
+  "forceNative": false,
+  "apk": "https://github.com/debaoqi/boafo-erp/releases/latest/download/Boafo.apk",
+  "apkMirror": "https://debaoqi.github.io/boafo-erp/app/Boafo.apk",
+  "apkExt": "https://cdn.jsdelivr.net/gh/debaoqi/boafo-erp@main/www/app/Boafo.apk",
+  "notes": {
+    "zh": [
+      "Boafo ERP 首个版本：采购、销售、仓库、资金、18 张报表，单据审核 / 反审核，职位权限矩阵",
+      "保留消息、语音、聊天文件和商品条码 / 车辆铭牌识别"
+    ],
+    "en": [
+      "First Boafo ERP release: purchasing, sales, inventory, cash and 18 reports, document approval and a position permission matrix",
+      "Messages, voice, chat files and barcode / nameplate recognition carried over"
+    ]
+  }
+}

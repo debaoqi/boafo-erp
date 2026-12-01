@@ -1,0 +1,19 @@
+{
+  "name": "boafo-erp",
+  "version": "1.14.0",
+  "private": true,
+  "dependencies": {
+    "@capacitor/android": "8.6.0",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/cli": "8.6.0",
+    "@capacitor/core": "8.6.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0"
+  },
+  "scripts": {
+    "build:web": "python build.py",
+    "test:sql": "node tests/sql_v170.mjs",
+    "test:integrity": "node tests/ui_integrity_v114.mjs && node tests/integrity_v114.mjs && node tests/settlement_v114.mjs && node tests/quality_v114.mjs"
+  }
+}
